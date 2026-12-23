@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kelola tombol</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root { --bg: #1b1d27; --card: #262a3b; --fg: #f2f4f8; --mut: #9aa0b4; --line: #3a3f57; --acc: #4f7cff; --red: #e5484d; --grn: #30a46c; }
+  @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --bg: #f4f5f9; --card: #ffffff; --fg: #1b1d27; --mut: #6b7089; --line: #d8dbe6; } }
+  :root[data-theme="dark"] { --bg: #1b1d27; --card: #262a3b; --fg: #f2f4f8; --mut: #9aa0b4; --line: #3a3f57; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; padding: 16px 16px 140px; }
+  h3 { margin: 0 0 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+  label { display: block; font-size: 13px; color: var(--mut); margin: 8px 0 4px; }
+  input, select { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; }
+  .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--mut); font-size: 13px; }
+  .btn { width: 100%; padding: 12px; border: 0; border-radius: 10px; font: inherit; font-weight: 600; color: #fff; }
+  .del { background: var(--red); margin-top: 8px; }
+  .add { background: var(--acc); margin-bottom: 12px; }
+  .foot { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px; background: var(--bg); border-top: 1px solid var(--line); }
+  .save { background: var(--grn); }
+  .hint { color: var(--mut); font-size: 13px; margin: 0 0 12px; }
+  .err { color: var(--red); font-size: 13px; min-height: 18px; margin-bottom: 8px; }
+  .emo { display: flex; gap: 8px; align-items: center; }
+  .emo .pick { flex: 1; text-align: left; background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
+  .emo .clr { width: auto; padding: 10px 12px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
+  .grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-top: 8px; max-height: 200px; overflow: auto; }
+  .grid button { font-size: 22px; padding: 6px 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+  .grid button:hover { background: var(--line); }
+  .prev { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .pbtn { flex: 1 1 auto; min-width: 90px; text-align: center; padding: 10px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pbtn.primary { background: #3b6cf0; border-color: #3b6cf0; color: #fff; }
+  .pbtn.success { background: #2f9d64; border-color: #2f9d64; color: #fff; }
+  .pbtn.danger { background: #d8464b; border-color: #d8464b; color: #fff; }
+  .badge { font-size: 11px; color: var(--mut); }
+</style>
+</head>
+<body>
+<h3>Kelola tombol</h3>
+<p class="hint">Tiap kartu = satu tombol. Centang "Satu baris dengan tombol di atasnya" untuk menaruhnya sebaris.</p>
+<div id="list"></div>
+<div class="card" id="pickerBox" hidden>
+  <input id="search" placeholder="Cari emoji (misal: api, hadiah, 🔥)">
+  <div class="grid" id="grid"></div>
+</div>
+<button class="btn add" id="add" type="button">+ Tambah tombol</button>
+<div class="card">
+  <label>Pratinjau</label>
+  <div class="prev" id="prev"></div>
+</div>
+<div class="foot">
+  <div class="err" id="err"></div>
+  <button class="btn save" id="save" type="button">Simpan</button>
+</div>
+
+<script>
+(function () {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) { tg.ready(); tg.expand(); }
+  const q = new URLSearchParams(location.search);
+  const TYPES = [
+    ['tautan', 'Tautan', 'Tautan (https://…)'],
+    ['popup', 'Popup', 'Teks pop-up'],
+    ['peringatan', 'Peringatan', 'Teks peringatan (pop-up dengan ikon ⚠️)'],
+    ['bagikan', 'Bagikan', 'Tautan yang dibagikan (https://…)'],
+    ['salin', 'Salin', 'Teks yang ditampilkan untuk disalin'],
+    ['peraturan', 'Peraturan', 'Teks peraturan grup'],
+    ['perintah', 'Perintah pribadi', 'Perintah ke bot (huruf, angka, _ atau -)'],
+    ['hapus', 'Hapus pesan', '(tanpa isi)'],
+  ];
+  const COLORS = [['', 'Transparan'], ['primary', 'Warna primer'], ['danger', 'Merah'], ['success', 'Hijau']];
+  // Emoji standar (aman, tanpa Premium). Emoji premium hanya lewat ID milik owner.
+  const EMOJI = [
+    ['😀', 'senyum wajah'], ['😂', 'tertawa lucu'], ['😍', 'cinta suka'], ['😎', 'keren cool'], ['🤩', 'wow bintang'],
+    ['😢', 'sedih'], ['😡', 'marah'], ['🤔', 'mikir'], ['😴', 'tidur'], ['🙏', 'doa terima kasih tolong'],
+    ['👍', 'oke jempol setuju'], ['👎', 'tidak jempol'], ['👏', 'tepuk tangan'], ['🙌', 'rayakan'], ['💪', 'kuat'],
+    ['🔥', 'api hot'], ['✨', 'kilau'], ['⭐', 'bintang'], ['❤️', 'hati cinta'], ['💙', 'hati biru'],
+    ['💚', 'hati hijau'], ['💛', 'hati kuning'], ['🎉', 'pesta selamat'], ['🎁', 'hadiah gift'], ['🏆', 'piala juara'],
+    ['🥇', 'emas juara'], ['📢', 'pengumuman'], ['📌', 'pin sematkan'], ['🔔', 'lonceng notifikasi'], ['🔗', 'tautan link'],
+    ['📎', 'lampiran klip'], ['📝', 'catatan tulis'], ['📅', 'kalender tanggal'], ['⏰', 'jam alarm'], ['💬', 'chat pesan'],
+    ['📩', 'kirim pesan'], ['🛒', 'keranjang belanja'], ['💰', 'uang'], ['💎', 'berlian'], ['🎮', 'game'],
+    ['🎵', 'musik'], ['📷', 'foto kamera'], ['🎬', 'video film'], ['📚', 'buku belajar'], ['💡', 'ide lampu'],
+    ['⚠️', 'peringatan'], ['✅', 'centang benar ok'], ['❌', 'salah silang'], ['🚫', 'larangan'], ['🔒', 'kunci'],
+    ['🔓', 'buka'], ['🛡️', 'perisai aman'], ['⚙️', 'pengaturan'], ['🔍', 'cari'], ['➡️', 'kanan panah'],
+    ['⬅️', 'kiri panah'], ['⬆️', 'atas'], ['⬇️', 'bawah'], ['🆕', 'baru'], ['🆗', 'ok'],
+    ['🔴', 'merah'], ['🟢', 'hijau'], ['🔵', 'biru'], ['🟡', 'kuning'], ['🌙', 'bulan'],
+    ['☀️', 'matahari'], ['🌧️', 'hujan'], ['🍕', 'pizza makan'], ['☕', 'kopi'], ['🍔', 'burger'],
+    ['🐶', 'anjing'], ['🐱', 'kucing'], ['🌍', 'bumi dunia'], ['🚀', 'roket'], ['🏠', 'rumah'],
+    ['🤖', 'robot bot'], ['👑', 'mahkota'], ['🎯', 'target'], ['🧠', 'otak'], ['🤝', 'kerja sama'],
+    ['💯', 'seratus'], ['📣', 'toa'], ['🛍️', 'belanja'], ['🎓', 'lulus'], ['🧾', 'struk'],
+  ];
+  const buttons = [];
+  let picking = -1;
+  const list = document.getElementById('list');
+  const err = document.getElementById('err');
+  const pickerBox = document.getElementById('pickerBox');
+  const grid = document.getElementById('grid');
+  const search = document.getElementById('search');
+
+  function el(tag, props, children) {
+    const n = document.createElement(tag);
+    Object.assign(n, props || {});
+    (children || []).forEach((c) => n.appendChild(c));
+    return n;
+  }
+  function select(options, value, onChange) {
+    const s = el('select');
+    options.forEach(([v, t]) => s.appendChild(el('option', { value: v, textContent: t })));
+    s.value = value;
+    s.onchange = () => onChange(s.value);
+    return s;
+  }
+  function input(value, placeholder, onInput) {
+    const i = el('input', { value, placeholder });
+    i.oninput = () => { onInput(i.value); drawPreview(); };
+    return i;
+  }
+
+  function render() {
+    list.innerHTML = '';
+    buttons.forEach((b, idx) => {
+      const type = TYPES.find((t) => t[0] === b.t);
+      const emojiBox = el('div', { className: 'emo' }, [
+        el('button', { className: 'btn pick', type: 'button', textContent: b.em ? `${b.em}  Ganti emoji` : '😀  Pilih emoji', onclick: () => openPicker(idx) }),
+        ...(b.em ? [el('button', { className: 'clr', type: 'button', textContent: '✕', onclick: () => { b.em = ''; render(); } })] : []),
+      ]);
+      const card = el('div', { className: 'card' }, [
+        el('label', { textContent: 'Jenis' }),
+        select(TYPES.map((t) => [t[0], t[1]]), b.t, (v) => { b.t = v; b.v = ''; render(); }),
+        el('label', { textContent: 'Nama' }),
+        input(b.n, 'Nama tombol (maks 64 karakter)', (v) => { b.n = v; }),
+        el('label', { textContent: type[0] === 'hapus' ? 'Isi' : type[1] }),
+        input(b.v, type[2], (v) => { b.v = v; }),
+        el('label', { textContent: 'Warna latar' }),
+        select(COLORS, b.c, (v) => { b.c = v; drawPreview(); }),
+        el('label', { textContent: 'Setel emoji (standar)' }),
+        emojiBox,
+        el('label', { textContent: 'ID emoji premium (opsional, dari akun owner)' }),
+        input(b.e, 'Angka ID emoji premium', (v) => { b.e = v; }),
+      ]);
+      if (idx > 0) {
+        const chk = el('input', { type: 'checkbox', checked: b.same });
+        chk.onchange = () => { b.same = chk.checked; drawPreview(); };
+        card.appendChild(el('label', { className: 'row' }, [chk, document.createTextNode(' Satu baris dengan tombol di atasnya')]));
+      }
+      card.appendChild(el('button', { className: 'btn del', textContent: 'Hapus', type: 'button', onclick: () => { buttons.splice(idx, 1); render(); } }));
+      list.appendChild(card);
+    });
+    drawPreview();
+  }
+
+  function openPicker(idx) {
+    picking = idx;
+    search.value = '';
+    pickerBox.hidden = false;
+    drawGrid('');
+    pickerBox.scrollIntoView({ block: 'center' });
+  }
+
+  function drawGrid(query) {
+    const qq = query.trim().toLowerCase();
+    grid.innerHTML = '';
+    EMOJI.filter(([ch, kw]) => !qq || ch.includes(qq) || kw.includes(qq)).forEach(([ch]) => {
+      grid.appendChild(el('button', { type: 'button', textContent: ch, onclick: () => {
+        if (picking >= 0 && buttons[picking]) buttons[picking].em = ch;
+        pickerBox.hidden = true;
+        picking = -1;
+        render();
+      } }));
+    });
+  }
+  search.oninput = () => drawGrid(search.value);
+
+  // Pratinjau: tampilan tombol mirip Telegram (warna, emoji, baris).
+  function drawPreview() {
+    const prev = document.getElementById('prev');
+    prev.innerHTML = '';
+    let line = null;
+    buttons.forEach((b) => {
+      if (!b.same || !line) { line = el('div', { className: 'prev' }); prev.appendChild(line); }
+      const label = `${b.em ? b.em + ' ' : ''}${b.n.trim() || 'Nama tombol'}`;
+      line.appendChild(el('div', { className: `pbtn ${b.c}`, textContent: label, title: b.e ? 'Emoji premium dipakai bila Telegram mengizinkan' : '' }));
+    });
+    if (!buttons.length) prev.appendChild(el('span', { className: 'badge', textContent: 'Belum ada tombol' }));
+  }
+
+  function addButton() {
+    buttons.push({ t: 'tautan', n: '', v: '', c: '', e: '', em: '', same: false });
+    render();
+  }
+
+  function payload() {
+    const rows = [];
+    buttons.forEach((b) => {
+      const data = { t: b.t, n: b.n.trim(), v: b.v.trim(), c: b.c, e: b.e.trim(), em: b.em };
+      if (b.same && rows.length) rows[rows.length - 1].push(data); else rows.push([data]);
+    });
+    return { g: q.get('g'), f: q.get('f'), rows };
+  }
+
+  function save() {
+    err.textContent = '';
+    if (!buttons.length) { err.textContent = 'Tambah minimal satu tombol.'; return; }
+    for (const b of buttons) {
+      if (!b.n.trim()) { err.textContent = 'Nama tombol wajib diisi.'; return; }
+      if (b.t !== 'hapus' && !b.v.trim()) { err.textContent = `Isi "${b.n}" belum diisi.`; return; }
+    }
+    const data = JSON.stringify(payload());
+    if (new TextEncoder().encode(data).length > 4000) { err.textContent = 'Terlalu banyak tombol.'; return; }
+    if (!tg || !tg.sendData) { err.textContent = 'Buka halaman ini dari Telegram.'; return; }
+    tg.sendData(data);
+  }
+
+  document.getElementById('add').onclick = addButton;
+  document.getElementById('save').onclick = save;
+  if (!q.get('g') || !q.get('f')) err.textContent = 'Buka dari menu chat bot.';
+  addButton();
+})();
+</script>
+</body>
+</html>
